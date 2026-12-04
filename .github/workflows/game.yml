@@ -1,0 +1,45 @@
+name: Build Windows game
+on:
+  push:
+    paths: ['Game.cs', '.github/workflows/game.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: district-windows
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and smoke test
+        shell: pwsh
+        run: |
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /optimize+ /out:District.exe Game.cs
+          if ($LASTEXITCODE) { exit 1 }
+          $test = Start-Process ./District.exe -ArgumentList '--test' -PassThru -Wait
+          if ($test.ExitCode) { exit 1 }
+      - name: Publish tested executable
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git ls-remote --exit-code --heads origin windows
+          if ($LASTEXITCODE -eq 0) {
+            git fetch origin windows
+            git worktree add -b windows ../release FETCH_HEAD
+          } elseif ($LASTEXITCODE -eq 2) {
+            git worktree add --detach ../release HEAD
+            git -C ../release switch --orphan windows
+          } else { exit 1 }
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item District.exe ../release/District.exe
+          git -C ../release add District.exe
+          git -C ../release diff --cached --quiet
+          if ($LASTEXITCODE -eq 1) {
+            git -C ../release commit -m "Windows build $env:GITHUB_SHA"
+            if ($LASTEXITCODE) { exit 1 }
+            git -C ../release push origin HEAD:windows
+          }
